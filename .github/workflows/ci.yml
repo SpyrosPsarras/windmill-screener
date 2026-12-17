@@ -1,0 +1,102 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Screener tests
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/screener
+          /tmp/screener/bin/pip install -q --disable-pip-version-check -r requirements-test.txt
+          /tmp/screener/bin/python -m pytest -q tests
+
+  bot-paths:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Bot PRs change only the scripts, their tests and locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_PR: >-
+            ${{ github.event_name == 'pull_request' &&
+            (github.event.pull_request.user.login == 'homelab-windmill-bot[bot]' ||
+            startsWith(github.head_ref, 'bots/')) }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.base_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          if [ "$BOT_PR" != true ]; then echo "Not a bot PR."; exit 0; fi
+          # A base switched to main later keeps this commit's result, so any other base fails now.
+          if [ "$BASE" != main ]; then echo "ERROR: a bot PR must target main, not $BASE." >&2; exit 1; fi
+          if [ "$HEAD_REPO" != "$REPO" ]; then echo "ERROR: a bot PR must come from a branch of $REPO, not a fork." >&2; exit 1; fi
+          # The files API lists at most 3000 files, so a bigger PR could hide a path.
+          if [ "$CHANGED_FILES" -gt 3000 ]; then echo "ERROR: $CHANGED_FILES files, more than the API lists." >&2; exit 1; fi
+          # Both names of a rename are checked.
+          bad=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty) | select(startswith("f/") or startswith("tests/") or . == "requirements-test.txt" or . == "wmill-lock.yaml" | not)')
+          if [ -n "$bad" ]; then
+            echo "ERROR: a bot PR may change only f/, tests/, requirements-test.txt and wmill-lock.yaml:" >&2
+            echo "$bad" >&2
+            exit 1
+          fi
+          echo "All changed paths are allowed."
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [test]
+    runs-on: ubuntu-latest
+    # One publish at a time, so an older run cannot move latest after a newer one.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/spyrospsarras/windmill-screener
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and check the bundle
+        run: |
+          set -euo pipefail
+          docker build --build-arg REVISION="$GITHUB_SHA" -t bundle:dev .
+          # The image must hold exactly the tracked regular files of f/ and the lock, plus REVISION.
+          docker run --rm --entrypoint sh bundle:dev -c 'cd /bundle && find . ! -type d | sort' > got
+          { git ls-files -s f wmill-lock.yaml | awk '$1 != "100644" && $1 != "100755" {print "non-regular: " $4}'
+            git ls-files f wmill-lock.yaml | sed 's|^|./|'; echo ./REVISION; } | sort > want
+          diff want got
+          test "$(docker run --rm --entrypoint cat bundle:dev /bundle/REVISION)" = "$GITHUB_SHA"
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish
+        run: |
+          set -euo pipefail
+          docker tag bundle:dev "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          # latest is what epaflix follows: move it only for main's current head, never back to an older commit.
+          head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            docker tag bundle:dev "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          else
+            echo "main is at $head now, so latest stays where it is." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{.Manifest.Digest}}' | tee -a "$GITHUB_STEP_SUMMARY"

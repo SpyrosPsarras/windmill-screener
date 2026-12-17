@@ -1,0 +1,61 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits"
+  ],
+  "hostRules": [
+    {
+      "description": "ghcr.io answers 429 when Renovate pages through huge tag lists quickly (immich-machine-learning has over 200,000 tags, read 1,000 per request), and Renovate reports that as no-result, so immich and the linuxserver *arr images got no updates. At 1 request per second, 235 pages in a row returned no 429 on 2026-12-03.",
+      "matchHost": "ghcr.io",
+      "maxRequestsPerSecond": 1
+    }
+  ],
+  "timezone": "Europe/Athens",
+  "schedule": [
+    "after 2am and before 6am"
+  ],
+  "prHourlyLimit": 4,
+  "prConcurrentLimit": 15,
+  "rebaseWhen": "behind-base-branch",
+  "labels": [
+    "renovate"
+  ],
+  "commitMessagePrefix": "[renovate]",
+  "automerge": false,
+  "platformAutomerge": true,
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "packageRules": [
+    {
+      "description": "Majors wait for review. First in the list, so the rules below still override it.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Windmill script requirement headers (f/**): a bump changes the script, so Windmill re-resolves its lock and the committed run_screen.script.lock/.script.yaml/wmill-lock.yaml go stale, which makes windmill-deploy push a new script version on every deploy. Merge by hand, then refresh those files with wmill sync pull (epaflix 2-k3s/34.windmill/README.md, Deploy).",
+      "matchFileNames": [
+        "f/**",
+        "requirements-test.txt",
+        "wmill-lock.yaml"
+      ],
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Windmill script requirement headers (#pkg==version) must match requirements-test.txt (test_ci_pins_match_windmill_requirements_header). pip_requirements bumps only the txt file, which failed every rebase of renovate/wmill-1.x (#2247); this puts both bumps on the same branch.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^f/.+\\.py$/"
+      ],
+      "matchStrings": [
+        "\\n#(?<depName>[A-Za-z0-9_.-]+)==(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "pypi"
+    }
+  ]
+}
