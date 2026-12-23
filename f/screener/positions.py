@@ -28,6 +28,7 @@ import smtplib
 from datetime import date, datetime, timezone
 from email.message import EmailMessage
 from html import escape
+from typing import Literal
 
 import wmill
 
@@ -220,8 +221,10 @@ def send_email(to, subject, html, csv_text, filename):
         server.send_message(message)
 
 
-def main(action: str = "list", ticker: str = "", price: float = 0.0, day: str = "", amount: float = 0.0, stop: float = 0.0,
-         target: float = 0.0, note: str = "", book: str = "swing", email: str = "", budget: float = 10000.0) -> dict:
+# Windmill builds the form's dropdowns from these Literals.
+def main(action: Literal["buy", "sell", "list", "export"] = "list", ticker: str = "", price: float = 0.0, day: str = "",
+         amount: float = 0.0, stop: float = 0.0, target: float = 0.0, note: str = "",
+         book: Literal["swing", "pmcc", "holding"] = "swing", email: str = "", budget: float = 10000.0) -> dict:
     if action not in ACTIONS:
         raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
     book = book.strip().lower()

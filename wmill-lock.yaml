@@ -1,3 +1,5 @@
 version: v2
 locks:
+  f/screener/positions: fa4f4d480077aa85e168c0045b45591dfdab684c17fd5b05ce3156825942dc80
   f/screener/run_screen: 8b71f03b27d094c285f9fef3bd7148e2aab8d22d7ac3c35a2f5cb7dfbb51065f
+  f/screener/strategy_screen: 08fc89233c55d4ab7c32a424782a058641615cab2c3bbe7e50dff1d0b997ea3a
