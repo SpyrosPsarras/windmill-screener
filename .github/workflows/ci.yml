@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Runs queue in push order, and a newer waiting run replaces an older one, so the last commit of main always publishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -59,10 +64,6 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [test]
     runs-on: ubuntu-latest
-    # One publish at a time, so an older run cannot move latest after a newer one.
-    concurrency:
-      group: publish
-      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
