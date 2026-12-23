@@ -58,6 +58,7 @@ import smtplib
 import statistics
 import time
 from datetime import date, datetime, timedelta, timezone
+from typing import Literal
 from email.message import EmailMessage
 from html import escape
 from urllib.parse import urlparse
@@ -4552,7 +4553,11 @@ def intraday_levels_html(items):
             "dates ignore market holidays.</div>")
 
 
-def main(finviz_url: str = "", tickers: str = "", strategy: str = "all", max_tickers: int = 50, track_days: int = 10,
+# Windmill builds the form's dropdown from the Literal. intraday stays an int: Windmill turns Literal[0, 1] into text.
+def main(finviz_url: str = "", tickers: str = "",
+         strategy: Literal["all", "long", "short", "both", "pullback", "breakout",
+                           "squeeze", "rally_rejection", "breakdown", "run_break", "dead_cat"] = "all",
+         max_tickers: int = 50, track_days: int = 10,
          validation_days: int = 0, settings: dict | None = None, email: str = "", persist: bool = False,
          intraday: int = 0) -> dict:
     started = time.monotonic()

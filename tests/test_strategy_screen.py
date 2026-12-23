@@ -12,6 +12,7 @@ import tempfile
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
@@ -2339,6 +2340,14 @@ def test_positions_script_yaml_matches_main_signature():
     assert [x for x in order if x != "-"] == list(inspect.signature(positions.main).parameters)
     for book in positions.BOOKS:
         assert f"        - {book}\n" in text
+
+
+def test_dropdown_values_are_the_accepted_ones():
+    # Windmill rebuilds the form from the signature, so a value missing from a Literal cannot be picked.
+    choices = lambda main, name: get_args(inspect.signature(main).parameters[name].annotation)
+    assert choices(positions.main, "action") == positions.ACTIONS
+    assert choices(positions.main, "book") == positions.BOOKS
+    assert set(choices(ss.main, "strategy")) == {*ss.STRATEGY_GROUPS, *ss.STRATEGIES}
 
 
 OLD_POSITIONS_SQL = positions.POSITIONS_SQL.split("ALTER TABLE")[0] + (
