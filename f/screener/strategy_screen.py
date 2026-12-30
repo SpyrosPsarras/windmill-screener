@@ -2094,6 +2094,17 @@ def index_long_day(phase):
     return bounce_long(phase) and bool(phase.get("switched"))
 
 
+def index_long_start(phase):
+    """How the bounce phase of the tight long on the benchmark started. The phase also starts when the benchmark drops
+    below its EMA50, or when a decline is first recognized while the close is already off its low."""
+    previous = (phase or {}).get("previous")
+    if previous == "above_ema50":
+        return "benchmark fell back below its EMA50 inside a decline"
+    if previous in ("uptrend", "pullback"):
+        return "decline recognized with the benchmark already off its low or above its EMA20"
+    return "bounce inside a decline started"
+
+
 def after_overextended(phase):
     """A pullback right after an overextended bull market: LONG setups are watch only."""
     return bool(phase and phase.get("after_overextended"))
@@ -2242,7 +2253,7 @@ def phase_advice(info, cfg=None):
                  "10-session spread lost 0.15 of the debit before 2022-07 and was about flat after (+0.03); on SPY it lost "
                  "(-0.07 / -0.14). ")
     elif index_long_day(info):
-        alert = ("ALERT: bounce inside a decline started today. Proposal: a tight long on the benchmark (see index_long) up "
+        alert = (f"ALERT: {index_long_start(info)} today. Proposal: a tight long on the benchmark (see index_long) up "
                  "to its 200-day line, where the next put debit spread comes on a rejection. Backtest 2016-2026, 10 sessions at most: "
                  "on QQQ +0.8% / +1.6% per trade before / after 2022-07, 64% won (50 cases); on SPY +0.4% / +1.5%, 61% won; "
                  "worst trade about -11%. ")
@@ -2325,7 +2336,7 @@ def market_summary(name, bars, breadth_by_date, regime, sector_bars, cfg, contex
         index_spread = {"ticker": name, **put_spread_plan(bars.close[-1], d, decline or "rejected at the 200-day line",
                                                           phase["deep"], cfg, cfg["index_put_spread_days"])}
     elif index_long_day(phase):
-        index_long = index_long_plan(bars, d, cfg)
+        index_long = {**index_long_plan(bars, d, cfg), "start": index_long_start(phase)}
     return {"as_of": d.isoformat(), "regime": label, "long_setups": ACTIONS[label],
             "short_setups": action_for("short", label, None, None, decline),
             "phase": None if phase is None else {**phase, "advice": phase_advice(phase, cfg)},
@@ -3267,13 +3278,16 @@ def candidate_row(strategy, q):
 def index_long_plan(bars, as_of, cfg):
     """Tight long on the benchmark on the first day of a bounce inside a decline: buy at the next open, target the nearest
     200-day line (EMA200 or SMA200) above the close, stop index_long_stop_atr ATR(14) below the entry (shown from the
-    close; move it with your fill), exit after index_long_days sessions at the latest."""
+    close; move it with your fill), exit after index_long_days sessions at the latest. reward_risk is measured from the
+    close, None without a target."""
     close = bars.close[-1]
     lines = {"EMA200": ema(bars.close, 200)[-1], "SMA200": sma(bars.close, 200)[-1]}
     above = sorted((v, k) for k, v in lines.items() if v is not None and v > close)
     a = atr(bars.high, bars.low, bars.close, 14)[-1]
     stop = close - cfg["index_long_stop_atr"] * a if a else min(bars.low[-cfg["bounce_low_bars"]:])
+    reward_risk = round((above[0][0] - close) / (close - stop), 2) if above and close > stop else None
     return {"ticker": bars.ticker, "type": "tight long", "entry": "next open", "close": round(close, 2),
+            "reward_risk": reward_risk,
             "stop": round(stop, 2), "atr": None if not a else round(a, 2), "stop_atr": cfg["index_long_stop_atr"],
             "target": round(above[0][0], 2) if above else None,
             "target_line": above[0][1] if above else None,
@@ -4181,8 +4195,9 @@ def index_cards(m):
         out.append(_card(f"{plan['ticker']}: TIGHT LONG (index)", GREEN, [
             ("Entry", "next open"), ("Stop", _n(plan["stop"])),
             ("Target", f"{_n(plan['target'])} ({plan['target_line']})" if plan.get("target") else "none above"),
+            ("Reward/risk", "N/A" if plan.get("reward_risk") is None else f"{plan['reward_risk']:.2f}"),
             ("Close by", plan["exit_by"])],
-            [_line("Plan", "first day of a bounce inside a decline; " + (
+            [_line("Plan", f"{plan.get('start') or 'bounce inside a decline started'} today; " + (
                 f"stop {plan['stop_atr']:g} ATR ({_n(plan.get('atr'))}) below your entry, shown from the close"
                 if plan.get("stop_atr") else "stop at the bounce low") + "; sell at the 200-day line")]))
     return "".join(out)
@@ -4257,8 +4272,10 @@ def email_html(result):
                   else "no 200-day line above")
         stop_text = (f"{long_plan['stop_atr']:g} ATR below the close: move it with your fill" if long_plan.get("stop_atr")
                      else "the bounce low")
-        parts.append(f"<p><b>Index tight long</b>: {escape(long_plan['ticker'])} buy at the next open, {target}, stop "
-                     f"{long_plan['stop']} ({stop_text}), else close by {long_plan['exit_by']}; "
+        ratio = "" if long_plan.get("reward_risk") is None else f", reward/risk {long_plan['reward_risk']:.2f} from the close"
+        start = long_plan.get("start") or "bounce inside a decline started"
+        parts.append(f"<p><b>Index tight long</b> ({escape(start)} today): {escape(long_plan['ticker'])} buy at the next "
+                     f"open, {target}, stop {long_plan['stop']} ({stop_text}){ratio}, else close by {long_plan['exit_by']}; "
                      f"{escape(long_plan['note'])}.</p>")
     if result.get("recovery_watch"):
         parts.append(recovery_html(result["recovery_watch"]))
@@ -4483,7 +4500,7 @@ def index_rules(bars, series, strategies, market, run_cfg, reference=False, reco
     if reference and market:
         if market.get("index_long"):
             out.append({"side": "call", "rule": "index tight long", "score": None,
-                        "why": "first day of a bounce inside a decline (the index tight long rule)"})
+                        "why": f"{market['index_long'].get('start') or 'bounce inside a decline started'} today (the index tight long rule)"})
         if market.get("index_put_spread"):
             out.append({"side": "put", "rule": "index dead cat", "score": None,
                         "why": "dead cat bounce rejected at the 200-day line (the index put spread rule)"})

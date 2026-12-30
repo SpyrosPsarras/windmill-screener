@@ -3118,6 +3118,40 @@ def test_compact_proposals_spread_row_and_notes():
     assert "QQQ: TIGHT LONG (index)" in html and "SWITCH today" not in html and "Proposal: a tight long" not in html
 
 
+def test_index_long_says_how_the_bounce_phase_started():
+    phase = {"phase": "bounce", "decline": "correction", "switched": True, "since": "2026-12-30", "drawdown": -0.117,
+             "high_date": "2026-10-06"}
+    started = {"falling": "bounce inside a decline started", "above_ema50": "benchmark fell back below its EMA50 inside a decline",
+               "pullback": "decline recognized with the benchmark already off its low or above its EMA20"}
+    for previous, text in started.items():
+        info = {**phase, "previous": previous}
+        assert ss.index_long_day(info) and ss.index_long_start(info) == text  # the rule itself is the same for all
+        assert ss.phase_advice(info).startswith(f"ALERT: {text} today. Proposal: a tight long on the benchmark")
+
+def test_index_long_shows_reward_risk_and_start_in_both_emails():
+    plan = {"ticker": "QQQ", "stop": 649.62, "atr": 14.13, "stop_atr": 1.5, "target": 676.81, "target_line": "EMA200",
+            "exit_by": "2027-01-13", "reward_risk": 0.28, "note": "watch the line",
+            "start": "benchmark fell back below its EMA50 inside a decline"}
+    base = email_result([])
+    for compact in (1, 0):
+        html = ss.email_html({**base, "market": {**base["market"], "index_long": plan}, "settings": {"compact_report": compact}})
+        assert "benchmark fell back below its EMA50 inside a decline today" in html and "0.28" in html
+        assert "bounce inside a decline started" not in html
+        none = {**plan, "target": None, "target_line": None, "reward_risk": None}
+        html = ss.email_html({**base, "market": {**base["market"], "index_long": none}, "settings": {"compact_report": compact}})
+        assert "0.28" not in html and "TIGHT LONG" in html.upper()
+
+def test_index_long_plan_reward_risk():
+    falling = [400 - i * 0.5 for i in range(300)]
+    bars = ss.Bars("QQQ", [date(2025, 1, 1) + timedelta(days=i) for i in range(300)], falling, [c + 1 for c in falling],
+                   [c - 1 for c in falling], falling, [1_000_000] * 300)
+    plan = ss.index_long_plan(bars, date(2026, 12, 30), ss.DEFAULTS)
+    assert plan["reward_risk"] == pytest.approx((plan["target"] - plan["close"]) / (plan["close"] - plan["stop"]), abs=0.02)
+    rising = falling[::-1]
+    bars = ss.Bars("QQQ", bars.dates, rising, [c + 1 for c in rising], [c - 1 for c in rising], rising, bars.volume)
+    plan = ss.index_long_plan(bars, date(2026, 12, 30), ss.DEFAULTS)
+    assert plan["target"] is None and plan["reward_risk"] is None
+
 def rot(ticker, name, rs5, rs10, rs20, rs63, **levels):
     return {"ticker": ticker, "name": name, "rs5": rs5, "rs10": rs10, "rs20": rs20, "rs63": rs63,
             "acceleration": round(rs10 - rs63 * 10 / 63, 4), "levels": levels or None}
